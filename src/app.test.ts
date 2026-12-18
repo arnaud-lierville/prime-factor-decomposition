@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { factorize, factorsAt, withExponents } from './factorize'
 import { closestDistance, createLayout, digits, swapped, type Frame } from './layout'
+import { stageColors } from './renderer'
 import { equationParts, explanation } from './text'
 
 const all = Array.from({ length: 5000 }, (_, i) => i + 1)
+/**
+ * Au-delà de 5000, un échantillon fixe : les cas les plus lourds (puissances de 2, 2 × p avec p premier),
+ * des premiers proches de 10000, des nombres très composés et des tirages toujours les mêmes.
+ */
+const big = (() => {
+  let seed = 7
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  const drawn = Array.from({ length: 20 }, () => 5001 + Math.floor(rand() * 5000))
+  return [8192, 2 * 4999, 4 * 2477, 2 * 3 * 1663, 9973, 9967, 7560, 9240, 6720, 10000, ...drawn]
+})()
 const isPrime = (n: number) => {
   for (let d = 2; d * d <= n; d++) if (n % d === 0) return false
   return n > 1
@@ -19,8 +30,8 @@ describe('factorize', () => {
     expect(factorize(1)).toMatchObject({ splits: [], rest: 1 })
     expect(factorize(97)).toMatchObject({ splits: [], rest: 97, failed: [2, 3, 5, 7], stop: 11 })
   })
-  it('donne des facteurs premiers croissants de produit n, pour tout n ≤ 5000', () => {
-    for (const n of all.slice(1)) {
+  it('donne des facteurs premiers croissants de produit n, pour tout n ≤ 10000', () => {
+    for (let n = 2; n <= 10000; n++) {
       const factors = factorsAt(factorize(n), 99)
       expect(factors.reduce((a, b) => a * b)).toBe(n)
       expect(factors.every(isPrime)).toBe(true)
@@ -45,8 +56,8 @@ describe('computeStages', () => {
     }
   })
 
-  it('garde n points et des blocs disjoints à chaque étape, pour tout n ≤ 5000', () => {
-    for (const n of all) {
+  it('garde n points et des blocs disjoints à chaque étape, pour tout n ≤ 5000 et au-delà', () => {
+    for (const n of [...all, ...big]) {
       for (const s of createLayout(factorize(n)).stages) {
         if (s.points.length !== n || s.blockOf.length !== n || s.blockOf.some((b) => b < 0 || b >= s.blocks.length)) throw new Error(`taille, n=${n}`)
         if (!s.points.every((p) => Number.isFinite(p.x + p.y))) throw new Error(`position, n=${n}`)
@@ -84,8 +95,8 @@ describe('ordre des facteurs', () => {
     return seen.size
   }
 
-  it('l’ordre croissant redonne chaque étape, pour tout n ≤ 5000', () => {
-    for (const n of all) {
+  it('l’ordre croissant redonne chaque étape, pour tout n ≤ 5000 et au-delà', () => {
+    for (const n of [...all, ...big]) {
       const layout = createLayout(factorize(n))
       layout.stages.forEach((stage, k) => {
         const b = layout.orderFrame(k, identity(k)).points
@@ -131,6 +142,9 @@ describe('textes', () => {
   })
   it('signale les divisions qui échouent', () => {
     expect(explanation(factorize(35), 1, [0, 1])[0]).toBe('2 et 3 ne divisent pas 35. 5 divise 35 : on partage le bloc de 35 en 5 blocs de 7.')
+    // Six essais : encore la liste ; au-delà, la plage.
+    expect(explanation(factorize(17 * 19), 1, [0, 1])[0]).toBe('2, 3, 5, 7, 11 et 13 ne divisent pas 323. 17 divise 323 : on partage le bloc de 323 en 17 blocs de 19.')
+    expect(explanation(factorize(9973), 0, [0])[1]).toBe('Aucun nombre premier de 2 à 97 ne divise 9973. 101² = 10201 > 9973 : inutile de continuer, 9973 est premier.')
   })
   it('explique un ordre modifié en une ligne', () => {
     expect(explanation(factorize(6), 1, [1, 0])).toEqual([
@@ -143,5 +157,26 @@ describe('textes', () => {
     expect(explanation(factorize(60), 3, [1, 0, 2, 3])[0]).toMatch(/^Deux facteurs égaux échangés/)
     expect(equationParts(factorize(60), 2, [1, 0, 2]).compact).toBeNull()
     expect(equationParts(factorize(60), 3, [3, 1, 2, 0]).factors).toEqual([5, 2, 3, 2])
+  })
+})
+
+describe('couleurs', () => {
+  const distinct = (n: number, k: number) => new Set(stageColors(factorize(n))[k].map(String)).size
+
+  it('lit les trois premiers partages, pas au-delà', () => {
+    // 4096 = 2¹² : 2 teintes, puis clair/foncé, puis un décalage, puis plus rien.
+    expect([0, 1, 2, 3, 4, 11].map((k) => distinct(4096, k))).toEqual([1, 2, 4, 8, 8, 8])
+    // 60 = 2 × 2 × 3 × 5 : le dernier partage ne colore plus.
+    expect([1, 2, 3].map((k) => distinct(60, k))).toEqual([2, 4, 12])
+    expect(distinct(97, 0)).toBe(1)
+  })
+
+  it('garde une couleur par point qui suit son bloc', () => {
+    const f = factorize(360)
+    const colors = stageColors(f)
+    const sizes = [f.n, ...f.splits.map((s) => s.after)]
+    colors.forEach((c, k) => {
+      for (let i = 0; i < f.n; i++) expect(c[i]).toEqual(c[i - (i % sizes[k])])
+    })
   })
 })

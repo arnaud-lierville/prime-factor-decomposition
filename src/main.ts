@@ -1,17 +1,23 @@
 import './style.css'
 import { factorize, factorsAt, type Factorization } from './factorize'
 import { createLayout, swapped, type Layout } from './layout'
-import { Renderer, greenBlocks, stageColors, timeline, type RGB, type Timeline } from './renderer'
+import { Renderer, greenBlocks, type Camera, stageColors, timeline, type RGB, type Timeline } from './renderer'
 import { equationParts, explanation, isSorted } from './text'
 import { setupTooltips } from './tooltip'
 
-const N_MAX = 5000
+const N_MAX = 10000
 const MOVE_MS = 1400
 const PAUSE_MS = 1100
 /** Durée d'un échange de facteurs : chaque point va droit à sa nouvelle place. */
 const SWAP_MS = 1100
 /** Durée de l'onde verte d'un nombre premier. */
 const GLOW_MS = 900
+/** Durée d'un mouvement de loupe animé (retour à la vue d'ensemble, zoom de l'invitation). */
+const CAMERA_MS = 400
+/** En dessous de ce rayon à l'écran (px), on invite à zoomer. */
+const SMALL_DOT = 1.5
+/** Durée d'affichage de l'invitation à zoomer. */
+const ZOOM_HINT_MS = 6000
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const speed = () => Number(document.querySelector<HTMLInputElement>('input[name="speed"]:checked')?.value ?? 1)
@@ -32,6 +38,8 @@ const play = $<HTMLButtonElement>('play')
 const legend = $<HTMLInputElement>('legend')
 const canvas = $<HTMLCanvasElement>('canvas')
 const random = $<HTMLButtonElement>('random')
+const resetZoom = $<HTMLButtonElement>('reset-zoom')
+const zoomHint = $<HTMLButtonElement>('zoom-hint')
 
 const renderer = new Renderer(canvas)
 const tooltips = setupTooltips()
@@ -71,9 +79,14 @@ let previousTime = 0
 let pulseAfterSwap = false
 /** Horloge de l'onde verte, indépendante du réglage de vitesse. */
 let previousTimeRaw = 0
+/** Mouvement de loupe animé : s va de 0 à 1 ; `then` part à l'arrivée (un échange en attente). */
+let camera: { from: Camera; to: Camera; s: number; then?: () => void } | null = null
+/** L'invitation à zoomer n'apparaît qu'une fois par N. */
+let zoomInvited = false
+let zoomHintTimer = 0
 
 /** On échange à l'arrêt, sur une étape exacte. */
-const canSwap = () => !swap && !playing && target === null && Number.isInteger(t)
+const canSwap = () => !swap && !camera && !playing && target === null && Number.isInteger(t)
 
 const identity = (stage: number) => Array.from({ length: stage + 1 }, (_, i) => i)
 
@@ -265,6 +278,7 @@ function render() {
   // Arrivé sur une autre étape que celle de l'échange : on y repart de l'ordre croissant.
   if (Number.isInteger(t) && t !== orderStage) resetOrder(t)
   paint()
+  if (Number.isInteger(t) && target === null && !swap) inviteZoom()
   slider.value = String(t)
   slider.style.setProperty('--progress', `${last ? (t / last) * 100 : 0}%`)
   const stage = Math.round(t)
@@ -297,6 +311,20 @@ function tick(now: number) {
     renderer.glow = reducedMotion.matches ? 1 : Math.min(1, renderer.glow! + (now - previousTimeRaw) / GLOW_MS)
     paint()
   }
+  if (camera) {
+    camera.s = reducedMotion.matches ? 1 : Math.min(1, camera.s + Math.max(0, now - previousTimeRaw) / CAMERA_MS)
+    const e = 1 - (1 - camera.s) ** 3
+    const { from, to } = camera
+    renderer.camera = {
+      zoom: from.zoom + (to.zoom - from.zoom) * e,
+      panX: from.panX + (to.panX - from.panX) * e,
+      panY: from.panY + (to.panY - from.panY) * e,
+    }
+    const done = camera.s === 1 ? camera : null
+    if (done) camera = null
+    cameraMoved()
+    done?.then?.()
+  }
   previousTimeRaw = now
   if (swap) {
     swap.s = reducedMotion.matches ? 1 : Math.min(1, swap.s + dt / SWAP_MS)
@@ -324,7 +352,7 @@ function tick(now: number) {
       rate = 1
     }
   }
-  if (swap || target !== null || playing || (renderer.glow !== null && renderer.glow < 1)) schedule()
+  if (swap || camera || target !== null || playing || (renderer.glow !== null && renderer.glow < 1)) schedule()
 }
 
 function schedule() {
@@ -339,6 +367,11 @@ function wake() {
 /** Échange les facteurs de rangs a < b, voisins ou non, égaux ou non. */
 function startSwap(a: number, b: number) {
   if (!canSwap()) return
+  // Zoomé : on revient d'abord à la vue d'ensemble, pour voir tout l'échange.
+  if (renderer.zoom > 1) {
+    overview(() => startSwap(a, b))
+    return
+  }
   const reordered = swapped(order, a, b)
   const frames = [layout.orderFrame(t, order), layout.orderFrame(t, reordered)]
   const tl = timeline(frames, frames.map(() => colors[t]))
@@ -444,6 +477,11 @@ function load(n: number) {
   shownKey = ''
   shownStage = -1
   setPlaying(false)
+  camera = null
+  renderer.resetView()
+  zoomInvited = false
+  hideZoomHint(false)
+  cameraMoved()
   // Nombre premier : le champ et le dessin passent au vert, avec une onde depuis le centre.
   input.classList.remove('prime')
   void input.offsetWidth // relance l'animation du halo si le même nombre est revalidé
@@ -552,6 +590,7 @@ document.addEventListener('keydown', (e) => {
     ArrowRight: goNext, ArrowUp: goNext, PageUp: goNext,
     ArrowLeft: goPrev, ArrowDown: goPrev, PageDown: goPrev,
     Home: rewindAll, End: forwardAll, ' ': togglePlay, Enter: togglePlay,
+    '+': () => zoomCentre(1.5), '=': () => zoomCentre(1.5), '-': () => zoomCentre(1 / 1.5), '0': () => overview(),
   }
   const action = actions[e.key]
   if (!action) return
@@ -559,5 +598,105 @@ document.addEventListener('keydown', (e) => {
   action()
 })
 
+// Loupe : molette (ou pincement du pavé tactile) centrée sur le curseur, pincement à deux doigts,
+// glisser pour se déplacer, double-clic ou bouton pour revenir à la vue d'ensemble.
+// Elle reste en place quand on change d'étape : le dessin bouge en dessous.
+function cameraMoved() {
+  const zoomed = renderer.zoom > 1
+  resetZoom.disabled = !zoomed
+  canvas.classList.toggle('zoomed', zoomed)
+  if (zoomed) hideZoomHint()
+  paint()
+}
+
+/** Mouvement de loupe animé vers `to`, puis `then`. */
+function moveCamera(to: Camera, then?: () => void) {
+  camera = { from: renderer.camera, to, s: 0, then }
+  wake()
+}
+
+function zoomCentre(k: number) {
+  if (camera) return
+  renderer.zoomAt(k, canvas.clientWidth / 2, canvas.clientHeight / 2)
+  cameraMoved()
+}
+
+/** Retour animé à la vue d'ensemble ; `then` part à l'arrivée, tout de suite si on y est déjà. */
+function overview(then?: () => void) {
+  if (renderer.zoom === 1) then?.()
+  else moveCamera({ zoom: 1, panX: 0, panY: 0 }, then)
+}
+
+/** Invitation à zoomer, une fois par N, quand les points de l'étape affichée deviennent trop petits. */
+function inviteZoom() {
+  if (zoomInvited || renderer.zoom > 1 || renderer.overviewDot(sweep.frames[t]) >= SMALL_DOT) return
+  zoomInvited = true
+  zoomHint.classList.remove('leaving')
+  zoomHint.hidden = false
+  clearTimeout(zoomHintTimer)
+  zoomHintTimer = window.setTimeout(() => hideZoomHint(), ZOOM_HINT_MS)
+}
+
+function hideZoomHint(fade = true) {
+  clearTimeout(zoomHintTimer)
+  if (zoomHint.hidden) return
+  if (!fade || reducedMotion.matches) {
+    zoomHint.hidden = true
+    return
+  }
+  zoomHint.classList.add('leaving')
+  zoomHintTimer = window.setTimeout(() => { zoomHint.hidden = true }, 400)
+}
+
+// Un clic sur l'invitation zoome au centre, en douceur.
+zoomHint.addEventListener('click', () => {
+  hideZoomHint()
+  if (!camera) moveCamera({ zoom: 4, panX: 0, panY: 0 })
+})
+
+const local = (e: { clientX: number; clientY: number }) => {
+  const r = canvas.getBoundingClientRect()
+  return { x: e.clientX - r.left, y: e.clientY - r.top }
+}
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault()
+  if (camera) return
+  // Le pincement du pavé tactile arrive en molette avec ctrlKey, par petits pas.
+  const perUnit = e.ctrlKey ? 0.01 : e.deltaMode === 1 ? 0.05 : 0.002
+  const { x, y } = local(e)
+  renderer.zoomAt(Math.exp(-e.deltaY * perUnit), x, y)
+  cameraMoved()
+}, { passive: false })
+
+const pointers = new Map<number, { x: number; y: number }>()
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId)
+  pointers.set(e.pointerId, local(e))
+})
+canvas.addEventListener('pointermove', (e) => {
+  const before = pointers.get(e.pointerId)
+  if (!before) return
+  const now = local(e)
+  pointers.set(e.pointerId, now)
+  // Pendant un mouvement animé, on suit les doigts sans bouger la loupe.
+  if (camera) return
+  if (pointers.size === 1) renderer.panBy(now.x - before.x, now.y - before.y)
+  else if (pointers.size === 2) {
+    const other = [...pointers].find(([id]) => id !== e.pointerId)![1]
+    const dist = (a: { x: number; y: number }) => Math.hypot(a.x - other.x, a.y - other.y)
+    const mid = (a: { x: number; y: number }) => ({ x: (a.x + other.x) / 2, y: (a.y + other.y) / 2 })
+    const m0 = mid(before), m1 = mid(now)
+    if (dist(before) > 0) renderer.zoomAt(dist(now) / dist(before), m0.x, m0.y)
+    renderer.panBy(m1.x - m0.x, m1.y - m0.y)
+  }
+  cameraMoved()
+})
+for (const ev of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(ev, (e) => pointers.delete(e.pointerId))
+canvas.addEventListener('dblclick', () => overview())
+resetZoom.addEventListener('click', () => overview())
+
+// Taille du canevas connue avant le premier dessin : l'invitation à zoomer en dépend.
+renderer.resize()
 submit()
 new ResizeObserver(() => { renderer.resize(); paint() }).observe(canvas)
