@@ -19,13 +19,16 @@ export interface EquationParts {
 
 export const isSorted = (order: number[]) => order.every((c, i) => c === i)
 
+/** Écriture dans l'ordre croissant, même si des facteurs égaux ont été échangés. */
+const valuesSorted = (values: number[]) => values.every((x, i) => i === 0 || values[i - 1] <= x)
+
 /** Écriture à une étape, ex. 60 = 2 × 2 × 15, facteurs dans l'ordre `order`. */
 export function equationParts(f: Factorization, stage: number, order: number[]): EquationParts {
   const final = stage === f.splits.length
   const sorted = factorsAt(f, stage)
   const factors = order.map((c) => sorted[c])
   const powers = withExponents(sorted)
-  const useful = !isSorted(order) || (final && powers.some(([, e]) => e > 1))
+  const useful = !valuesSorted(factors) || (final && powers.some(([, e]) => e > 1))
   return { factors, pending: final ? -1 : order.indexOf(stage), compact: factors.length > 1 && useful ? powers : null }
 }
 
@@ -33,8 +36,12 @@ export function equationParts(f: Factorization, stage: number, order: number[]):
 export function explanation(f: Factorization, stage: number, order: number[]): string[] {
   if (f.n === 1) return ['1 n’a aucun facteur premier.']
   const final = stage === f.splits.length
-  if (!isSorted(order))
+  if (!isSorted(order)) {
+    // Seuls des facteurs égaux ont été échangés : l'écriture n'a pas changé, mais les points si.
+    if (valuesSorted(order.map((c) => factorsAt(f, stage)[c])))
+      return ['Deux facteurs égaux échangés : même écriture, même dessin, seuls les points ont changé de place.']
     return ['Mêmes facteurs, dans un autre ordre : les points ont changé de bloc en gardant leur couleur, le produit est inchangé.']
+  }
   const lines: string[] = []
   if (stage === 0) {
     lines.push(`${f.n} points en un seul bloc.`)

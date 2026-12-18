@@ -1,5 +1,5 @@
 import './style.css'
-import { factorize, type Factorization } from './factorize'
+import { factorize, factorsAt, type Factorization } from './factorize'
 import { createLayout, swapped, type Layout } from './layout'
 import { Renderer, greenBlocks, stageColors, timeline, type RGB, type Timeline } from './renderer'
 import { equationParts, explanation, isSorted } from './text'
@@ -57,6 +57,10 @@ let shownKey = ''
 let shownStage = -1
 /** Pendant un échange à la dernière étape : facteur (indice croissant) qui perd le vert. */
 let fadeFrom: number | null = null
+/** Rang du facteur choisi en premier pour un échange, en attente du second. */
+let selected: number | null = null
+/** Rangs échangés à relier par l'arc fléché, le temps de l'animation. */
+let arcBetween: [number, number] | null = null
 let target: number | null = null
 /** Vitesse du déplacement vers target, en étapes par durée MOVE_MS : plus grande pour Début et Fin. */
 let rate = 1
@@ -64,6 +68,7 @@ let playing = false
 let pauseLeft = 0
 let frame = 0
 let previousTime = 0
+let pulseAfterSwap = false
 /** Horloge de l'onde verte, indépendante du réglage de vitesse. */
 let previousTimeRaw = 0
 
@@ -108,7 +113,7 @@ function primeSpan(text: string, pulse: boolean) {
 /** `arrived` : on vient d'arriver sur cette étape (et pas seulement de changer l'ordre). */
 function renderEquation(stage: number, arrived: boolean) {
   const { factors, pending, compact } = equationParts(f, stage, orderAt(stage))
-  const focused = (document.activeElement as HTMLElement | null)?.dataset.swap
+  const focused = (document.activeElement as HTMLElement | null)?.dataset.index
   const final = stage === last && factors.length > 1
   const nodes: (Node | string)[] = []
   if (isPrimeN()) {
@@ -120,39 +125,24 @@ function renderEquation(stage: number, arrived: boolean) {
   if (factors.length > 1) {
     nodes.push(' = ')
     factors.forEach((x, i) => {
-      if (i > 0) {
-        const [a, b] = [factors[i - 1], x]
-        if (a !== b) {
-          const button = document.createElement('button')
-          button.type = 'button'
-          button.className = 'swap'
-          button.textContent = '×'
-          button.dataset.swap = String(i - 1)
-          button.dataset.tip = `Échanger ${a} et ${b}`
-          button.setAttribute('aria-label', button.dataset.tip)
-          button.addEventListener('click', () => startSwap(i - 1))
-          nodes.push(' ', button, ' ')
-        } else nodes.push(' × ')
-      }
+      if (i > 0) nodes.push(' × ')
+      // Chaque facteur est un bouton : un clic le choisit, un clic sur un autre les échange.
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'factor'
+      button.textContent = String(x)
+      button.dataset.index = String(i)
+      button.addEventListener('click', () => pickFactor(i))
       // À la fin, le dernier terme a un statut à part : c'est ce que contient chaque petit cercle,
       // et il est premier. Le vert suit cette position quand on échange les facteurs.
       const id = orderAt(stage)[i]
       if (final && i === factors.length - 1) {
-        const span = primeSpan(String(x), arrived)
-        span.classList.add('last')
-        if (fadeFrom !== null) span.classList.add('fade-in')
-        nodes.push(span)
-      } else if (final && id === fadeFrom) {
-        const span = document.createElement('span')
-        span.textContent = String(x)
-        span.className = 'fade-out'
-        nodes.push(span)
-      } else {
-        const span = document.createElement('span')
-        span.textContent = String(x)
-        if (i === pending) span.className = 'rest'
-        nodes.push(span)
-      }
+        button.classList.add('prime', 'last')
+        if (arrived) button.classList.add('pulse')
+        if (fadeFrom !== null) button.classList.add('fade-in')
+      } else if (final && id === fadeFrom) button.classList.add('fade-out')
+      else if (i === pending) button.classList.add('rest')
+      nodes.push(button)
     })
   }
   if (compact) {
@@ -170,7 +160,105 @@ function renderEquation(stage: number, arrived: boolean) {
   equationEl.replaceChildren(...nodes)
   equationEl.style.setProperty('--fade', `${SWAP_MS / speed()}ms`)
   fadeFrom = null
-  if (focused) equationEl.querySelector<HTMLElement>(`[data-swap="${focused}"]`)?.focus()
+  selected = null
+  if (arcBetween) drawArc(...arcBetween)
+  updateFactors()
+  if (focused) equationEl.querySelector<HTMLElement>(`[data-index="${focused}"]`)?.focus()
+}
+
+/** État des facteurs cliquables : actifs à l'arrêt, sélection, infobulles et noms accessibles. */
+function updateFactors() {
+  const buttons = [...equationEl.querySelectorAll<HTMLButtonElement>('.factor')]
+  const enabled = canSwap() && buttons.length > 1
+  if (!enabled) selected = null
+  buttons.forEach((b, i) => {
+    const x = b.textContent
+    const tip = !enabled ? x
+      : selected === null ? `Choisir ${x} pour l’échanger`
+      : selected === i ? 'Annuler'
+      : `Échanger ${buttons[selected].textContent} et ${x}`
+    b.dataset.tip = tip
+    b.setAttribute('aria-label', tip)
+    b.setAttribute('aria-disabled', String(!enabled))
+    b.setAttribute('aria-pressed', String(selected === i))
+    if (!enabled) delete b.dataset.tip
+  })
+}
+
+/** Premier clic : choisit un facteur ; second clic : l'échange avec celui-ci (ou annule). */
+function pickFactor(i: number) {
+  if (!canSwap()) return
+  if (selected === null) selected = i
+  else if (selected === i) selected = null
+  else {
+    const a = selected
+    selected = null
+    startSwap(Math.min(a, i), Math.max(a, i))
+    return
+  }
+  updateFactors()
+}
+
+const SVG = 'http://www.w3.org/2000/svg'
+
+/** Arc fléché au-dessus de l'écriture, entre les facteurs de rangs a et b ; `ghost` : arc d'invitation. */
+function drawArc(a: number, b: number, ghost = false) {
+  equationEl.querySelector('.arc')?.remove()
+  const [ea, eb] = [a, b].map((i) => equationEl.querySelector<HTMLElement>(`[data-index="${i}"]`))
+  if (!ea || !eb) return
+  const box = equationEl.getBoundingClientRect()
+  const ra = ea.getBoundingClientRect(), rb = eb.getBoundingClientRect()
+  const x1 = ra.left + ra.width / 2 - box.left, x2 = rb.left + rb.width / 2 - box.left
+  const y = Math.min(ra.top, rb.top) - box.top + ra.height * 0.12
+  const lift = Math.min(ra.height * 0.9, 12 + (x2 - x1) * 0.18)
+  const svg = document.createElementNS(SVG, 'svg')
+  svg.classList.add('arc')
+  if (ghost) svg.classList.add('ghost')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.innerHTML = `<defs><marker id="arc-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1 9 5 1 9" /></marker></defs>`
+    + `<path pathLength="1" d="M${x1} ${y} C${x1} ${y - lift} ${x2} ${y - lift} ${x2} ${y}" marker-start="url(#arc-head)" marker-end="url(#arc-head)" />`
+  equationEl.append(svg)
+}
+
+// Invitation à l'échange : à chaque fin de calcul, les facteurs sautillent puis un arc fantôme
+// relie le premier au dernier, sans rien échanger.
+let hintTimers: number[] = []
+
+function cancelHint() {
+  hintTimers.forEach(clearTimeout)
+  hintTimers = []
+  equationEl.querySelectorAll('.hint, .hint-static').forEach((el) => el.classList.remove('hint', 'hint-static'))
+  equationEl.querySelector('.arc.ghost')?.remove()
+}
+
+function showHint() {
+  cancelHint()
+  const later = (ms: number, fn: () => void) => hintTimers.push(window.setTimeout(fn, ms))
+  // Après le battement du dernier terme vert.
+  later(800, () => {
+    const factors = [...equationEl.querySelectorAll<HTMLElement>('.factor')]
+    if (factors.length < 2 || !canSwap() || t !== last) return
+    if (reducedMotion.matches) {
+      factors.forEach((el) => el.classList.add('hint-static'))
+      later(2000, cancelHint)
+      return
+    }
+    factors.forEach((el, i) => {
+      el.style.setProperty('--hint-delay', `${i * 90}ms`)
+      el.classList.add('hint')
+    })
+    const end = factors.length * 90
+    later(end + 150, () => drawArc(0, factors.length - 1, true))
+    later(end + 1500, cancelHint)
+  })
+}
+
+function clearArc() {
+  arcBetween = null
+  const arc = equationEl.querySelector('.arc')
+  if (!arc) return
+  arc.classList.add('done')
+  setTimeout(() => arc.remove(), 300)
 }
 
 function render() {
@@ -182,14 +270,14 @@ function render() {
   const stage = Math.round(t)
   prev.disabled = first.disabled = rewind.disabled = t <= 0
   next.disabled = lastButton.disabled = forward.disabled = t >= last
-  const disabled = String(!canSwap())
-  equationEl.querySelectorAll('.swap').forEach((b) => b.setAttribute('aria-disabled', disabled))
   const key = `${stage}|${orderAt(stage)}`
-  if (key === shownKey) return
+  if (key === shownKey) {
+    updateFactors()
+    return
+  }
   shownKey = key
   renderEquation(stage, stage !== shownStage)
   shownStage = stage
-  equationEl.querySelectorAll('.swap').forEach((b) => b.setAttribute('aria-disabled', disabled))
   explanationEl.replaceChildren(...explanation(f, stage, orderAt(stage)).map((line) => {
     const p = document.createElement('p')
     p.textContent = line
@@ -214,7 +302,8 @@ function tick(now: number) {
     swap.s = reducedMotion.matches ? 1 : Math.min(1, swap.s + dt / SWAP_MS)
     if (swap.s === 1) {
       swap = null
-      pulseLast()
+      if (pulseAfterSwap) pulseLast()
+      clearArc()
     }
     render()
   } else if (target !== null) {
@@ -226,6 +315,8 @@ function tick(now: number) {
       if (t >= last) setPlaying(false)
     }
     render()
+    // Fin d'un calcul (arrivée animée sur la dernière étape) : invitation à échanger.
+    if (target === null && t === last && last > 0) showHint()
   } else if (playing) {
     pauseLeft -= dt
     if (pauseLeft <= 0) {
@@ -245,15 +336,24 @@ function wake() {
   schedule()
 }
 
-function startSwap(a: number) {
+/** Échange les facteurs de rangs a < b, voisins ou non, égaux ou non. */
+function startSwap(a: number, b: number) {
   if (!canSwap()) return
-  const reordered = swapped(order, a)
+  const reordered = swapped(order, a, b)
   const frames = [layout.orderFrame(t, order), layout.orderFrame(t, reordered)]
   const tl = timeline(frames, frames.map(() => colors[t]))
+  pulseAfterSwap = false
   if (t === last && last > 0) {
     greenBlocks(tl, [0, 1])
-    fadeFrom = order[order.length - 1]
+    const factors = factorsAt(f, t)
+    // Le dernier terme change : le vert passe en fondu de l'ancien au nouveau, qui bat à la fin.
+    if (b === order.length - 1 && factors[order[a]] !== factors[order[b]]) {
+      fadeFrom = order[b]
+      pulseAfterSwap = true
+    }
   }
+  arcBetween = [a, b]
+  cancelHint()
   order = reordered
   rebuildSweep()
   swap = { tl, s: 0 }
@@ -272,6 +372,7 @@ function pulseLast() {
 
 /** Toute navigation termine d'abord l'échange en cours : le nouvel ordre est déjà en place. */
 function finishSwap() {
+  if (swap) clearArc()
   swap = null
 }
 
@@ -425,7 +526,22 @@ rewind.addEventListener('click', rewindAll)
 forward.addEventListener('click', forwardAll)
 play.addEventListener('click', togglePlay)
 
+// Échap ou un clic hors des facteurs annule le choix en cours.
+document.addEventListener('pointerdown', (e) => {
+  cancelHint()
+  if (selected !== null && !(e.target as Element).closest('.factor')) {
+    selected = null
+    updateFactors()
+  }
+})
+
 document.addEventListener('keydown', (e) => {
+  cancelHint()
+  if (e.key === 'Escape' && selected !== null) {
+    selected = null
+    updateFactors()
+    return
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return
   const el = e.target as HTMLElement
   // Champ N et réglages gardent leurs touches (Espace coche, flèches changent la vitesse).

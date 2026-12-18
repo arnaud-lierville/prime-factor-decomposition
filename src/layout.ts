@@ -201,8 +201,9 @@ export function createLayout(f: Factorization): Layout {
   return { stages, orderFrame }
 }
 
-export const swapped = (order: number[], a: number) => {
+/** Échange les rangs a et b (par défaut, deux voisins). */
+export const swapped = (order: number[], a: number, b = a + 1) => {
   const out = [...order]
-  ;[out[a], out[a + 1]] = [out[a + 1], out[a]]
+  ;[out[a], out[b]] = [out[b], out[a]]
   return out
 }
