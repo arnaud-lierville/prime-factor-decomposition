@@ -201,8 +201,8 @@ function pickFactor(i: number) {
 
 const SVG = 'http://www.w3.org/2000/svg'
 
-/** Arc fléché au-dessus de l'écriture, entre les facteurs de rangs a et b. */
-function drawArc(a: number, b: number) {
+/** Arc fléché au-dessus de l'écriture, entre les facteurs de rangs a et b ; `ghost` : arc d'invitation. */
+function drawArc(a: number, b: number, ghost = false) {
   equationEl.querySelector('.arc')?.remove()
   const [ea, eb] = [a, b].map((i) => equationEl.querySelector<HTMLElement>(`[data-index="${i}"]`))
   if (!ea || !eb) return
@@ -213,10 +213,44 @@ function drawArc(a: number, b: number) {
   const lift = Math.min(ra.height * 0.9, 12 + (x2 - x1) * 0.18)
   const svg = document.createElementNS(SVG, 'svg')
   svg.classList.add('arc')
+  if (ghost) svg.classList.add('ghost')
   svg.setAttribute('aria-hidden', 'true')
   svg.innerHTML = `<defs><marker id="arc-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1 9 5 1 9" /></marker></defs>`
     + `<path pathLength="1" d="M${x1} ${y} C${x1} ${y - lift} ${x2} ${y - lift} ${x2} ${y}" marker-start="url(#arc-head)" marker-end="url(#arc-head)" />`
   equationEl.append(svg)
+}
+
+// Invitation à l'échange : à chaque fin de calcul, les facteurs sautillent puis un arc fantôme
+// relie le premier au dernier, sans rien échanger.
+let hintTimers: number[] = []
+
+function cancelHint() {
+  hintTimers.forEach(clearTimeout)
+  hintTimers = []
+  equationEl.querySelectorAll('.hint, .hint-static').forEach((el) => el.classList.remove('hint', 'hint-static'))
+  equationEl.querySelector('.arc.ghost')?.remove()
+}
+
+function showHint() {
+  cancelHint()
+  const later = (ms: number, fn: () => void) => hintTimers.push(window.setTimeout(fn, ms))
+  // Après le battement du dernier terme vert.
+  later(800, () => {
+    const factors = [...equationEl.querySelectorAll<HTMLElement>('.factor')]
+    if (factors.length < 2 || !canSwap() || t !== last) return
+    if (reducedMotion.matches) {
+      factors.forEach((el) => el.classList.add('hint-static'))
+      later(2000, cancelHint)
+      return
+    }
+    factors.forEach((el, i) => {
+      el.style.setProperty('--hint-delay', `${i * 90}ms`)
+      el.classList.add('hint')
+    })
+    const end = factors.length * 90
+    later(end + 150, () => drawArc(0, factors.length - 1, true))
+    later(end + 1500, cancelHint)
+  })
 }
 
 function clearArc() {
@@ -281,6 +315,8 @@ function tick(now: number) {
       if (t >= last) setPlaying(false)
     }
     render()
+    // Fin d'un calcul (arrivée animée sur la dernière étape) : invitation à échanger.
+    if (target === null && t === last && last > 0) showHint()
   } else if (playing) {
     pauseLeft -= dt
     if (pauseLeft <= 0) {
@@ -317,6 +353,7 @@ function startSwap(a: number, b: number) {
     }
   }
   arcBetween = [a, b]
+  cancelHint()
   order = reordered
   rebuildSweep()
   swap = { tl, s: 0 }
@@ -491,6 +528,7 @@ play.addEventListener('click', togglePlay)
 
 // Échap ou un clic hors des facteurs annule le choix en cours.
 document.addEventListener('pointerdown', (e) => {
+  cancelHint()
   if (selected !== null && !(e.target as Element).closest('.factor')) {
     selected = null
     updateFactors()
@@ -498,6 +536,7 @@ document.addEventListener('pointerdown', (e) => {
 })
 
 document.addEventListener('keydown', (e) => {
+  cancelHint()
   if (e.key === 'Escape' && selected !== null) {
     selected = null
     updateFactors()
