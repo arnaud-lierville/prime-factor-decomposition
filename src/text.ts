@@ -3,9 +3,13 @@ import { factorsAt, withExponents, type Factorization } from './factorize'
 const list = (xs: number[]) =>
   xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} et ${xs[xs.length - 1]}`
 
+/** Au-delà, la liste est trop longue à lire : on donne la plage, les essais étant des premiers consécutifs. */
+const LIST_MAX = 6
+
 const failedText = (failed: number[], q: number) =>
   failed.length === 0 ? ''
   : failed.length === 1 ? `${failed[0]} ne divise pas ${q}.`
+  : failed.length > LIST_MAX ? `Aucun nombre premier de ${failed[0]} à ${failed[failed.length - 1]} ne divise ${q}.`
   : `${list(failed)} ne divisent pas ${q}.`
 
 export interface EquationParts {
