@@ -12,8 +12,17 @@
       <h1>Décomposition en facteurs premiers</h1>
       <form id="form" novalidate>
         <label for="n">N =</label>
-        <input id="n" type="number" min="1" max="2000" step="1" value="60" inputmode="numeric" autocomplete="off" aria-describedby="error" />
-        <button type="submit">Décomposer</button>
+        <div class="number-field">
+          <input id="n" type="number" min="1" max="2000" step="1" value="60" inputmode="numeric" autocomplete="off" aria-describedby="error" />
+          <!-- Flèches à la place du sélecteur natif ; au clavier, ↑ et ↓ dans le champ font de même. -->
+          <div class="stepper">
+            <button type="button" data-step="1" tabindex="-1" aria-label="Augmenter N"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6" /></svg></button>
+            <button type="button" data-step="-1" tabindex="-1" aria-label="Diminuer N"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button>
+          </div>
+        </div>
+        <!-- Icônes Lucide (ISC) : corner-down-left, dices -->
+        <button type="submit" class="icon primary" data-tip="Démarrer (Entrée)" aria-label="Démarrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v7a4 4 0 0 1-4 4H4" /><path d="m9 10-5 5 5 5" /></svg></button>
+        <button id="random" type="button" class="icon" data-tip="N au hasard" aria-label="N au hasard"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="2" y="10" rx="2" ry="2" /><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6" /><path d="M6 18h.01" /><path d="M10 14h.01" /><path d="M15 6h.01" /><path d="M18 9h.01" /></svg></button>
         <span id="error" role="alert"></span>
       </form>
     </header>
@@ -28,16 +37,28 @@
         <div id="ticks"></div>
       </div>
       <div class="buttons">
-        <button id="prev" type="button">Précédent</button>
-        <button id="play" type="button" class="primary">Lecture</button>
-        <button id="next" type="button">Suivant</button>
-        <label>Vitesse
-          <select id="speed">
-            <option value="0.5">× 0,5</option>
-            <option value="1" selected>× 1</option>
-            <option value="2">× 2</option>
-          </select>
-        </label>
+        <div class="settings speed">
+          <!-- Icônes Lucide (ISC) : gauge, captions -->
+          <span class="setting-icon" data-tip="Vitesse" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></svg></span>
+          <div class="segmented" role="radiogroup" aria-label="Vitesse">
+            <label><input type="radio" name="speed" value="0.5" />× 0,5</label>
+            <label><input type="radio" name="speed" value="1" />× 1</label>
+            <label><input type="radio" name="speed" value="2" checked />× 2</label>
+          </div>
+        </div>
+        <div class="nav">
+        <!-- Icônes Lucide (ISC) : skip-back, rewind, chevron-left, play, pause, chevron-right, fast-forward, skip-forward -->
+        <button id="first" type="button" class="icon" data-tip="Début" aria-label="Début"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z" /><path d="M3 20V4" /></svg></button>
+        <button id="rewind" type="button" class="icon" data-tip="Retour rapide" aria-label="Retour rapide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 12 18z" /><path d="M22 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 22 18z" /></svg></button>
+        <button id="prev" type="button" class="icon" data-tip="Précédent" aria-label="Précédent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg></button>
+        <button id="play" type="button" class="icon primary" data-tip="Lecture" aria-label="Lecture"><svg class="when-paused" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></svg><svg class="when-playing" viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="3" width="5" height="18" rx="1" /><rect x="5" y="3" width="5" height="18" rx="1" /></svg></button>
+        <button id="next" type="button" class="icon" data-tip="Suivant" aria-label="Suivant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></button>
+        <button id="forward" type="button" class="icon" data-tip="Avance rapide" aria-label="Avance rapide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6a2 2 0 0 1 3.414-1.414l6 6a2 2 0 0 1 0 2.828l-6 6A2 2 0 0 1 12 18z" /><path d="M2 6a2 2 0 0 1 3.414-1.414l6 6a2 2 0 0 1 0 2.828l-6 6A2 2 0 0 1 2 18z" /></svg></button>
+        <button id="last" type="button" class="icon" data-tip="Fin" aria-label="Fin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v16" /><path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></svg></button>
+        </div>
+        <div class="settings">
+          <label class="check" data-tip="Légende"><input id="legend" type="checkbox" aria-label="Légende" /><svg class="setting-svg" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="14" x="3" y="5" rx="2" ry="2" /><path d="M7 15h4m4 0h2M7 11h2m4 0h4" /></svg></label>
+        </div>
       </div>
     </footer>
     <script type="module" src="/src/main.ts"></script>

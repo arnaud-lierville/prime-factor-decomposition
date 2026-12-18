@@ -8,24 +8,33 @@ const failedText = (failed: number[], q: number) =>
   : failed.length === 1 ? `${failed[0]} ne divise pas ${q}.`
   : `${list(failed)} ne divisent pas ${q}.`
 
-/** Écriture à une étape, ex. « 60 = 2 × 2 × 15 ». Fragments HTML composés uniquement de nombres. */
-export function equation(f: Factorization, stage: number): string {
-  const factors = factorsAt(f, stage)
-  const last = stage === f.splits.length
-  if (factors.length === 1) return `${f.n}`
-  const product = factors
-    .map((x, i) => (i === factors.length - 1 && !last ? `<span class="rest">${x}</span>` : `${x}`))
-    .join(' × ')
-  const powers = withExponents(factors)
-  const compact = last && powers.some(([, e]) => e > 1)
-    ? ` = ${powers.map(([p, e]) => (e > 1 ? `${p}<sup>${e}</sup>` : `${p}`)).join(' × ')}`
-    : ''
-  return `${f.n} = ${product}${compact}`
+export interface EquationParts {
+  /** Facteurs dans l'ordre affiché. */
+  factors: number[]
+  /** Rang du quotient pas encore décomposé dans `factors`, -1 à la dernière étape. */
+  pending: number
+  /** Forme réduite par ordre croissant, ex. [[2, 2], [3, 1]], quand elle apporte quelque chose. */
+  compact: [number, number][] | null
+}
+
+export const isSorted = (order: number[]) => order.every((c, i) => c === i)
+
+/** Écriture à une étape, ex. 60 = 2 × 2 × 15, facteurs dans l'ordre `order`. */
+export function equationParts(f: Factorization, stage: number, order: number[]): EquationParts {
+  const final = stage === f.splits.length
+  const sorted = factorsAt(f, stage)
+  const factors = order.map((c) => sorted[c])
+  const powers = withExponents(sorted)
+  const useful = !isSorted(order) || (final && powers.some(([, e]) => e > 1))
+  return { factors, pending: final ? -1 : order.indexOf(stage), compact: factors.length > 1 && useful ? powers : null }
 }
 
 /** Ce qui vient de se passer, puis la conclusion à la dernière étape. */
-export function explanation(f: Factorization, stage: number): string[] {
+export function explanation(f: Factorization, stage: number, order: number[]): string[] {
   if (f.n === 1) return ['1 n’a aucun facteur premier.']
+  const final = stage === f.splits.length
+  if (!isSorted(order))
+    return ['Mêmes facteurs, dans un autre ordre : les points ont changé de bloc en gardant leur couleur, le produit est inchangé.']
   const lines: string[] = []
   if (stage === 0) {
     lines.push(`${f.n} points en un seul bloc.`)
@@ -34,7 +43,7 @@ export function explanation(f: Factorization, stage: number): string[] {
     const target = stage === 1 ? `le bloc de ${before}` : `chaque bloc de ${before}`
     lines.push(`${failedText(failed, before)} ${p} divise ${before} : on partage ${target} en ${p} blocs de ${after}.`.trim())
   }
-  if (stage === f.splits.length) {
+  if (final) {
     const square = `${f.stop}² = ${f.stop * f.stop} > ${f.rest}`
     lines.push(`${failedText(f.failed, f.rest)} ${square} : inutile de continuer, ${f.rest} est premier.`.trim())
   }

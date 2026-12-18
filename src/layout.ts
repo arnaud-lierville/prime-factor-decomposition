@@ -1,21 +1,34 @@
-import type { Factorization } from './factorize'
+import { factorsAt, type Factorization } from './factorize'
 
 export interface Vec { x: number; y: number }
 
-/** Disposition complète à une étape, dans une unité où deux points voisins sont à distance ≈ 1. */
-export interface Stage {
-  /** Position de chaque point ; un point garde le même indice à toutes les étapes. */
+/** Une image : la position de chaque point (même indice d'une image à l'autre) et les blocs entourés. */
+export interface Frame {
   points: Vec[]
-  /** Centre et rayon des blocs courants. */
   blocks: Vec[]
+  /** Bloc entourant chaque point, -1 si aucun. */
+  blockOf: number[]
   blockRadius: number
-  blockSize: number
   bounds: { cx: number; cy: number; w: number; h: number }
 }
 
+/** Un niveau de regroupement : p sous-blocs en polygone, en spirale, ou côte à côte pour 2. */
+interface Level { p: number; horizontal: boolean }
+
 const PAD = 0.62
+/** À partir de ce nombre de sous-blocs, une spirale remplace le cercle, qui deviendrait immense. */
+const SPIRAL_FROM = 48
 const GAP = 0.12
 const GOLDEN = Math.PI * (3 - Math.sqrt(5))
+
+const polar = (r: number, a: number): Vec => ({ x: r * Math.cos(a), y: r * Math.sin(a) })
+const norm = (v: Vec) => Math.hypot(v.x, v.y)
+
+/** Les partages par 2 alternent gauche/droite et haut/bas, pour que 4, 16… restent carrés. */
+const isHorizontal = (depth: number) => depth % 2 === 0
+
+/** Un niveau de p sous-blocs ; p peut être un quotient pas encore décomposé. */
+const prime = (p: number, depth: number): Level => ({ p, horizontal: isHorizontal(depth) })
 
 /** Points d'un bloc non partagé : polygone régulier si petit, spirale de tournesol sinon. */
 function blockSlots(q: number, horizontal: boolean): Vec[] {
@@ -28,39 +41,88 @@ function blockSlots(q: number, horizontal: boolean): Vec[] {
   return Array.from({ length: q }, (_, i) => polar(0.6 * Math.sqrt(i + 0.5), i * GOLDEN))
 }
 
-const polar = (r: number, a: number): Vec => ({ x: r * Math.cos(a), y: r * Math.sin(a) })
-
-/** Les partages par 2 alternent gauche/droite et haut/bas, pour que 4, 16… restent carrés. */
-const isHorizontal = (depth: number) => depth % 2 === 0
-
-/** Décalages des p sous-blocs de chaque niveau, calculés du plus petit bloc au plus grand. */
-function levelOffsets(primes: number[], leafRadius: number): Vec[][] {
-  const levels: Vec[][] = []
+/** Décalages des sous-blocs de chaque niveau, calculés du plus petit bloc au plus grand. */
+function arrange(levels: Level[], leafRadius: number): Vec[][] {
+  const out: Vec[][] = []
   let hw = leafRadius, hh = leafRadius, rad = leafRadius
-  for (let d = primes.length - 1; d >= 0; d--) {
-    const p = primes[d]
-    let offsets: Vec[]
-    if (p === 2) {
+  for (let d = levels.length - 1; d >= 0; d--) {
+    const l = levels[d]
+    if (l.p === 2) {
       const gap = GAP * Math.max(hw, hh)
-      if (isHorizontal(d)) {
+      if (l.horizontal) {
         const o = hw + gap
-        offsets = [{ x: -o, y: 0 }, { x: o, y: 0 }]
+        out[d] = [{ x: -o, y: 0 }, { x: o, y: 0 }]
         hw += o
       } else {
         const o = hh + gap
-        offsets = [{ x: 0, y: -o }, { x: 0, y: o }]
+        out[d] = [{ x: 0, y: -o }, { x: 0, y: o }]
         hh += o
       }
       rad = Math.hypot(hw, hh)
+    } else if (l.p >= SPIRAL_FROM) {
+      const spiral = Array.from({ length: l.p }, (_, i) => polar(Math.sqrt(i + 0.5), i * GOLDEN))
+      let closest = Infinity
+      for (let i = 0; i < l.p; i++)
+        for (let j = 0; j < i; j++)
+          closest = Math.min(closest, Math.hypot(spiral[i].x - spiral[j].x, spiral[i].y - spiral[j].y))
+      const scale = (2 * rad * (1 + GAP)) / closest
+      out[d] = spiral.map((v) => ({ x: v.x * scale, y: v.y * scale }))
+      rad += Math.max(...out[d].map(norm))
+      hw = hh = rad
     } else {
-      const ring = (rad * (1 + GAP)) / Math.sin(Math.PI / p)
-      offsets = Array.from({ length: p }, (_, i) => polar(ring, -Math.PI / 2 + (2 * Math.PI * i) / p))
+      const ring = (rad * (1 + GAP)) / Math.sin(Math.PI / l.p)
+      out[d] = Array.from({ length: l.p }, (_, i) => polar(ring, -Math.PI / 2 + (2 * Math.PI * i) / l.p))
       rad += ring
       hw = hh = rad
     }
-    levels[d] = offsets
   }
-  return levels
+  return out
+}
+
+/** Écriture de i en base mixte : [3, 2] avec les bases [2, 5] pour i = 17. */
+export function digits(i: number, radices: number[]): number[] {
+  const out: number[] = []
+  for (let d = radices.length - 1; d >= 0; d--) {
+    out[d] = i % radices[d]
+    i = Math.floor(i / radices[d])
+  }
+  return out
+}
+
+/**
+ * Assemble une image. `index(i)` donne le rang du point i à chaque niveau, puis dans son bloc.
+ * Les blocs du dernier niveau sont entourés si `circled`.
+ */
+function frame(levels: Level[], leaf: Vec[], n: number, index: (i: number) => number[], circled: boolean): Frame {
+  const blockRadius = leaf.length > 1 || circled ? Math.max(...leaf.map(norm)) + PAD : 0.5
+  const offsets = arrange(levels, blockRadius)
+  const ids = new Map<number, number>()
+  const points: Vec[] = [], blocks: Vec[] = [], blockOf: number[] = []
+  for (let i = 0; i < n; i++) {
+    const idx = index(i)
+    let x = 0, y = 0, key = 0
+    levels.forEach((l, d) => {
+      x += offsets[d][idx[d]].x
+      y += offsets[d][idx[d]].y
+      key = key * l.p + idx[d]
+    })
+    if (circled) {
+      let b = ids.get(key)
+      if (b === undefined) {
+        b = blocks.length
+        ids.set(key, b)
+        blocks.push({ x, y })
+      }
+      blockOf.push(b)
+    } else blockOf.push(-1)
+    const s = leaf[idx[levels.length]]
+    points.push({ x: x + s.x, y: y + s.y })
+  }
+  const [shapes, r] = circled ? [blocks, blockRadius] : [points, 0.6]
+  const xs = shapes.map((v) => v.x), ys = shapes.map((v) => v.y)
+  const x0 = Math.min(...xs) - r, x1 = Math.max(...xs) + r
+  const y0 = Math.min(...ys) - r, y1 = Math.max(...ys) + r
+  return { points, blocks, blockOf, blockRadius, bounds: { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 } }
 }
 
 /** Indices triés par bandes verticales puis par hauteur : associe deux nuages sans trop de croisements. */
@@ -87,7 +149,18 @@ function sectors(slots: Vec[], p: number, depth: number): Vec[][] {
   return Array.from({ length: p }, (_, c) => sorted.slice(c * size, (c + 1) * size))
 }
 
-export function computeStages(f: Factorization): Stage[] {
+export interface Layout {
+  /** Une image par étape de l'algorithme, de N points en un bloc jusqu'à la décomposition complète. */
+  stages: Frame[]
+  /**
+   * L'étape `stage`, facteurs pris dans l'ordre `order` (indices dans l'ordre croissant, le dernier
+   * étant le quotient restant). Un point garde son identité : ses chiffres dans l'ordre croissant,
+   * relus dans le nouvel ordre.
+   */
+  orderFrame(stage: number, order: number[]): Frame
+}
+
+export function createLayout(f: Factorization): Layout {
   const primes = f.splits.map((s) => s.p)
   const last = primes.length
   const sizeAt = (k: number) => (k === 0 ? f.n : f.splits[k - 1].after)
@@ -106,19 +179,30 @@ export function computeStages(f: Factorization): Stage[] {
     })
   }
 
-  return slots.map((leaf, k) => {
-    const blockRadius = Math.max(...leaf.map((v) => Math.hypot(v.x, v.y))) + PAD
-    let blocks: Vec[] = [{ x: 0, y: 0 }]
-    for (const offsets of levelOffsets(primes.slice(0, k), blockRadius))
-      blocks = blocks.flatMap((b) => offsets.map((o) => ({ x: b.x + o.x, y: b.y + o.y })))
-    const points = blocks.flatMap((b) => leaf.map((v) => ({ x: b.x + v.x, y: b.y + v.y })))
-
-    const xs = blocks.map((b) => b.x), ys = blocks.map((b) => b.y)
-    const x0 = Math.min(...xs) - blockRadius, x1 = Math.max(...xs) + blockRadius
-    const y0 = Math.min(...ys) - blockRadius, y1 = Math.max(...ys) + blockRadius
-    return {
-      points, blocks, blockRadius, blockSize: leaf.length,
-      bounds: { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 },
-    }
+  const stages = slots.map((leaf, k) => {
+    const radices = [...primes.slice(0, k), leaf.length]
+    return frame(primes.slice(0, k).map(prime), leaf, f.n, (i) => digits(i, radices), true)
   })
+
+  /** Points du dernier bloc quand le facteur `id` est au fond : le quotient garde ses places d'origine. */
+  const leafOf = (stage: number, id: number, depth: number) =>
+    id === stage ? slots[stage] : blockSlots(factorsAt(f, stage)[id], isHorizontal(depth))
+
+  function orderFrame(stage: number, order: number[]): Frame {
+    const factors = factorsAt(f, stage)
+    const m = factors.length
+    const levels = order.slice(0, m - 1).map((c, d) => prime(factors[c], d))
+    return frame(levels, leafOf(stage, order[m - 1], m - 1), f.n, (i) => {
+      const g = digits(i, factors)
+      return order.map((c) => g[c])
+    }, true)
+  }
+
+  return { stages, orderFrame }
+}
+
+export const swapped = (order: number[], a: number) => {
+  const out = [...order]
+  ;[out[a], out[a + 1]] = [out[a + 1], out[a]]
+  return out
 }

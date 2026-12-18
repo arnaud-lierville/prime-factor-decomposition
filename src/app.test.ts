@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { factorize, factorsAt, withExponents } from './factorize'
-import { computeStages } from './layout'
-import { equation, explanation } from './text'
+import { createLayout, digits, swapped, type Frame } from './layout'
+import { equationParts, explanation } from './text'
 
 const all = Array.from({ length: 2000 }, (_, i) => i + 1)
 const isPrime = (n: number) => n > 1 && all.slice(1, n - 1).every((d) => n % d !== 0)
@@ -32,8 +32,8 @@ describe('factorize', () => {
 describe('computeStages', () => {
   it('garde n points et des blocs disjoints à chaque étape, pour tout n ≤ 2000', () => {
     for (const n of all) {
-      for (const s of computeStages(factorize(n))) {
-        if (s.points.length !== n || s.blocks.length * s.blockSize !== n) throw new Error(`taille, n=${n}`)
+      for (const s of createLayout(factorize(n)).stages) {
+        if (s.points.length !== n || s.blockOf.length !== n || s.blockOf.some((b) => b < 0 || b >= s.blocks.length)) throw new Error(`taille, n=${n}`)
         if (!s.points.every((p) => Number.isFinite(p.x + p.y))) throw new Error(`position, n=${n}`)
         for (let i = 0; i < s.blocks.length; i++)
           for (let j = 0; j < i; j++) {
@@ -45,13 +45,86 @@ describe('computeStages', () => {
   })
 })
 
+describe('ordre des facteurs', () => {
+  const identity = (k: number) => Array.from({ length: k + 1 }, (_, i) => i)
+
+  /** Lève une erreur si deux points sont à moins de 0,9 l'un de l'autre. */
+  function distinct(fr: Frame, label: string) {
+    const pts = fr.points
+    for (let i = 0; i < pts.length; i++)
+      for (let j = 0; j < i; j++)
+        if (Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) < 0.9) throw new Error(label)
+  }
+
+  /** Tous les ordres atteignables à l'étape k par échanges de facteurs voisins différents. */
+  function explore(n: number, k: number) {
+    const f = factorize(n)
+    const layout = createLayout(f)
+    const factors = factorsAt(f, k)
+    const seen = new Set<string>()
+    const queue = [identity(k)]
+    while (queue.length) {
+      const order = queue.pop()!
+      if (seen.has(String(order))) continue
+      seen.add(String(order))
+      for (let a = 0; a + 1 < order.length; a++) {
+        if (factors[order[a]] === factors[order[a + 1]]) continue
+        distinct(layout.orderFrame(k, swapped(order, a)), `n=${n} étape ${k} ordre ${order} a=${a}`)
+        queue.push(swapped(order, a))
+      }
+    }
+    return seen.size
+  }
+
+  it('l’ordre croissant redonne chaque étape, pour tout n ≤ 2000', () => {
+    for (const n of all) {
+      const layout = createLayout(factorize(n))
+      layout.stages.forEach((stage, k) => {
+        const b = layout.orderFrame(k, identity(k)).points
+        if (!stage.points.every((p, i) => p.x === b[i].x && p.y === b[i].y)) throw new Error(`n=${n} étape ${k}`)
+      })
+    }
+  })
+
+  it('chaque ordre garde les points distincts, à chaque étape', () => {
+    for (const n of [6, 12, 30, 60, 72, 210, 360]) {
+      const f = factorize(n)
+      for (let k = 1; k <= f.splits.length; k++) expect(explore(n, k)).toBeGreaterThan(1)
+    }
+  })
+
+  it('un grand facteur à l’extérieur reste compact', () => {
+    // 2000 = 2 × 1000 à l'étape 1, et 1994 = 2 × 997 : 1000 ou 997 blocs en spirale.
+    expect(explore(2000, 1)).toBe(2)
+    expect(explore(1994, 1)).toBe(2)
+    const fr = createLayout(factorize(1994)).orderFrame(1, [1, 0])
+    expect(Math.max(fr.bounds.w, fr.bounds.h)).toBeLessThan(150)
+  })
+
+  it('6 = 3 × 2 : chaque paire réunit un point de chaque bloc de départ', () => {
+    const fr = createLayout(factorize(6)).orderFrame(1, [1, 0])
+    for (let b = 0; b < 3; b++) {
+      const members = fr.blockOf.flatMap((x, i) => (x === b ? [i] : []))
+      expect(members.map((i) => digits(i, [2, 3])[0]).sort()).toEqual([0, 1])
+    }
+  })
+})
+
 describe('textes', () => {
   it('écrit les étapes', () => {
     const f = factorize(60)
-    expect(equation(f, 2)).toBe('60 = 2 × 2 × <span class="rest">15</span>')
-    expect(equation(f, 3)).toBe('60 = 2 × 2 × 3 × 5 = 2<sup>2</sup> × 3 × 5')
+    expect(equationParts(f, 2, [0, 1, 2])).toEqual({ factors: [2, 2, 15], pending: 2, compact: null })
+    expect(equationParts(f, 2, [0, 2, 1])).toEqual({ factors: [2, 15, 2], pending: 1, compact: [[2, 2], [15, 1]] })
+    expect(equationParts(f, 3, [0, 1, 2, 3])).toEqual({ factors: [2, 2, 3, 5], pending: -1, compact: [[2, 2], [3, 1], [5, 1]] })
+    expect(equationParts(factorize(6), 1, [1, 0])).toEqual({ factors: [3, 2], pending: -1, compact: [[2, 1], [3, 1]] })
   })
   it('signale les divisions qui échouent', () => {
-    expect(explanation(factorize(35), 1)[0]).toBe('2 et 3 ne divisent pas 35. 5 divise 35 : on partage le bloc de 35 en 5 blocs de 7.')
+    expect(explanation(factorize(35), 1, [0, 1])[0]).toBe('2 et 3 ne divisent pas 35. 5 divise 35 : on partage le bloc de 35 en 5 blocs de 7.')
+  })
+  it('explique un ordre modifié en une ligne', () => {
+    expect(explanation(factorize(6), 1, [1, 0])).toEqual([
+      'Mêmes facteurs, dans un autre ordre : les points ont changé de bloc en gardant leur couleur, le produit est inchangé.',
+    ])
+    expect(explanation(factorize(60), 3, [0, 1, 2, 3])).toHaveLength(2)
   })
 })
