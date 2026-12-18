@@ -30,6 +30,21 @@ const isHorizontal = (depth: number) => depth % 2 === 0
 /** Un niveau de p sous-blocs ; p peut être un quotient pas encore décomposé. */
 const prime = (p: number, depth: number): Level => ({ p, horizontal: isHorizontal(depth) })
 
+/**
+ * Plus petite distance entre deux points, par balayage de gauche à droite : on ne compare
+ * un point qu'à ceux de la bande déjà vue, plus étroite que le meilleur écart trouvé.
+ */
+export function closestDistance(pts: Vec[]): number {
+  const sorted = [...pts].sort((a, b) => a.x - b.x)
+  let best = Infinity
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i]
+    for (let j = i - 1; j >= 0 && a.x - sorted[j].x < best; j--)
+      best = Math.min(best, Math.hypot(a.x - sorted[j].x, a.y - sorted[j].y))
+  }
+  return best
+}
+
 /** Points d'un bloc non partagé : polygone régulier si petit, spirale de tournesol sinon. */
 function blockSlots(q: number, horizontal: boolean): Vec[] {
   if (q === 1) return [{ x: 0, y: 0 }]
@@ -61,11 +76,7 @@ function arrange(levels: Level[], leafRadius: number): Vec[][] {
       rad = Math.hypot(hw, hh)
     } else if (l.p >= SPIRAL_FROM) {
       const spiral = Array.from({ length: l.p }, (_, i) => polar(Math.sqrt(i + 0.5), i * GOLDEN))
-      let closest = Infinity
-      for (let i = 0; i < l.p; i++)
-        for (let j = 0; j < i; j++)
-          closest = Math.min(closest, Math.hypot(spiral[i].x - spiral[j].x, spiral[i].y - spiral[j].y))
-      const scale = (2 * rad * (1 + GAP)) / closest
+      const scale = (2 * rad * (1 + GAP)) / closestDistance(spiral)
       out[d] = spiral.map((v) => ({ x: v.x * scale, y: v.y * scale }))
       rad += Math.max(...out[d].map(norm))
       hw = hh = rad

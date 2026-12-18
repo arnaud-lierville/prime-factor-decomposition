@@ -5,7 +5,7 @@ import { Renderer, greenBlocks, stageColors, timeline, type RGB, type Timeline }
 import { equationParts, explanation, isSorted } from './text'
 import { setupTooltips } from './tooltip'
 
-const N_MAX = 2000
+const N_MAX = 5000
 const MOVE_MS = 1400
 const PAUSE_MS = 1100
 /** Durée d'un échange de facteurs : chaque point va droit à sa nouvelle place. */
@@ -497,9 +497,10 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('.stepper butt
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(ev, stop)
 }
 
-// N au hasard entre 2 et N_MAX, puis même effet que Démarrer.
+// N au hasard entre 2 et N_MAX, sur une échelle logarithmique pour que les petits N sortent
+// aussi souvent que les grands (autant entre 10 et 100 qu'entre 100 et 1000), puis même effet que Démarrer.
 random.addEventListener('click', () => {
-  input.value = String(2 + Math.floor(Math.random() * (N_MAX - 1)))
+  input.value = String(Math.min(N_MAX, Math.floor(2 * (N_MAX / 2 + 1) ** Math.random())))
   form.requestSubmit()
 })
 slider.addEventListener('input', () => {

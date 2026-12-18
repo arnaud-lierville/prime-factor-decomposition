@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { factorize, factorsAt, withExponents } from './factorize'
-import { createLayout, digits, swapped, type Frame } from './layout'
+import { closestDistance, createLayout, digits, swapped, type Frame } from './layout'
 import { equationParts, explanation } from './text'
 
-const all = Array.from({ length: 2000 }, (_, i) => i + 1)
-const isPrime = (n: number) => n > 1 && all.slice(1, n - 1).every((d) => n % d !== 0)
+const all = Array.from({ length: 5000 }, (_, i) => i + 1)
+const isPrime = (n: number) => {
+  for (let d = 2; d * d <= n; d++) if (n % d === 0) return false
+  return n > 1
+}
 
 describe('factorize', () => {
   it('traite les multiplicités', () => {
@@ -16,7 +19,7 @@ describe('factorize', () => {
     expect(factorize(1)).toMatchObject({ splits: [], rest: 1 })
     expect(factorize(97)).toMatchObject({ splits: [], rest: 97, failed: [2, 3, 5, 7], stop: 11 })
   })
-  it('donne des facteurs premiers croissants de produit n, pour tout n ≤ 2000', () => {
+  it('donne des facteurs premiers croissants de produit n, pour tout n ≤ 5000', () => {
     for (const n of all.slice(1)) {
       const factors = factorsAt(factorize(n), 99)
       expect(factors.reduce((a, b) => a * b)).toBe(n)
@@ -30,19 +33,27 @@ describe('factorize', () => {
 })
 
 describe('computeStages', () => {
-  it('garde n points et des blocs disjoints à chaque étape, pour tout n ≤ 2000', () => {
+  it('trouve la même plus petite distance que la comparaison de toutes les paires', () => {
+    let seed = 1
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+    for (const size of [2, 3, 10, 100, 500]) {
+      const pts = Array.from({ length: size }, () => ({ x: 100 * rand(), y: 100 * rand() }))
+      let brute = Infinity
+      for (let i = 0; i < size; i++)
+        for (let j = 0; j < i; j++) brute = Math.min(brute, Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y))
+      expect(closestDistance(pts)).toBe(brute)
+    }
+  })
+
+  it('garde n points et des blocs disjoints à chaque étape, pour tout n ≤ 5000', () => {
     for (const n of all) {
       for (const s of createLayout(factorize(n)).stages) {
         if (s.points.length !== n || s.blockOf.length !== n || s.blockOf.some((b) => b < 0 || b >= s.blocks.length)) throw new Error(`taille, n=${n}`)
         if (!s.points.every((p) => Number.isFinite(p.x + p.y))) throw new Error(`position, n=${n}`)
-        for (let i = 0; i < s.blocks.length; i++)
-          for (let j = 0; j < i; j++) {
-            const a = s.blocks[i], b = s.blocks[j]
-            if (Math.hypot(a.x - b.x, a.y - b.y) < 2 * s.blockRadius) throw new Error(`chevauchement, n=${n}`)
-          }
+        if (closestDistance(s.blocks) < 2 * s.blockRadius) throw new Error(`chevauchement, n=${n}`)
       }
     }
-  })
+  }, 60_000)
 })
 
 describe('ordre des facteurs', () => {
@@ -73,7 +84,7 @@ describe('ordre des facteurs', () => {
     return seen.size
   }
 
-  it('l’ordre croissant redonne chaque étape, pour tout n ≤ 2000', () => {
+  it('l’ordre croissant redonne chaque étape, pour tout n ≤ 5000', () => {
     for (const n of all) {
       const layout = createLayout(factorize(n))
       layout.stages.forEach((stage, k) => {
@@ -81,7 +92,7 @@ describe('ordre des facteurs', () => {
         if (!stage.points.every((p, i) => p.x === b[i].x && p.y === b[i].y)) throw new Error(`n=${n} étape ${k}`)
       })
     }
-  })
+  }, 60_000)
 
   it('chaque ordre garde les points distincts, à chaque étape', () => {
     // Toutes les permutations des facteurs sont atteintes : (nombre de facteurs)!
