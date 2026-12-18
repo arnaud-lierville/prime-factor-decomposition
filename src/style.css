@@ -70,13 +70,26 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0
 #equation sup { font-size: 0.6em; line-height: 0; }
 .rest { color: var(--muted); }
 /* Les × cliquables de la dernière étape : échanger deux facteurs voisins. */
-#equation .swap {
-  /* Le × est bas dans sa ligne : interligne réduit et marge en bas seulement, pour un cadre centré sur le signe. */
-  min-height: 0; padding: 0 0.12em 0.1em; border: 1px dashed var(--line); border-radius: 0.2em;
-  background: none; color: var(--accent); font: inherit; line-height: 0.85;
+#equation { position: relative; }
+/* Facteurs cliquables : un clic choisit, un clic sur un autre échange. */
+#equation .factor {
+  min-height: 0; padding: 0 0.06em; border: 0; border-radius: 0.15em;
+  background: none; color: inherit; font: inherit; line-height: inherit;
+  transition: transform 0.15s, background-color 0.15s;
 }
-#equation .swap:hover:not([aria-disabled='true']) { border-style: solid; border-color: var(--accent); }
-#equation .swap[aria-disabled='true'] { color: inherit; border-color: transparent; cursor: default; }
+#equation .factor.rest { color: var(--muted); }
+#equation .factor.prime { color: var(--prime); }
+#equation .factor:not([aria-disabled='true']):hover { background: rgb(138 180 255 / 0.14); }
+#equation .factor[aria-pressed='true'] {
+  background: rgb(138 180 255 / 0.18); box-shadow: inset 0 -0.1em 0 var(--accent); transform: translateY(-0.08em);
+}
+#equation .factor[aria-disabled='true'] { cursor: default; }
+/* Arc fléché entre les deux facteurs échangés, tracé pendant l'animation. */
+#equation .arc { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+#equation .arc path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#equation .arc > path { stroke-dasharray: 1; animation: arc-draw var(--fade, 0.55s) ease-out backwards; }
+#equation .arc.done { opacity: 0; transition: opacity 0.3s; }
+@keyframes arc-draw { from { stroke-dashoffset: 1; } }
 /* Hauteur réservée : le dessin ne saute pas quand le texte change. */
 #explanation { min-height: 3.2em; color: var(--muted); line-height: 1.5; }
 #explanation p { margin: 0; text-wrap: balance; }
@@ -200,4 +213,4 @@ input.prime:focus-visible { outline-color: var(--prime); }
 .fade-out { animation: green-out var(--fade, 0.55s) ease-in-out; }
 @keyframes green-in { from { color: var(--text); } }
 @keyframes green-out { from { color: var(--prime); } }
-@media (prefers-reduced-motion: reduce) { .pulse, .badge, input.prime, .fade-in, .fade-out { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .pulse, .badge, input.prime, .fade-in, .fade-out, #equation .arc > path { animation: none; } }

@@ -56,22 +56,19 @@ describe('ordre des facteurs', () => {
         if (Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) < 0.9) throw new Error(label)
   }
 
-  /** Tous les ordres atteignables à l'étape k par échanges de facteurs voisins différents. */
+  /** Tous les ordres atteignables à l'étape k par échanges de deux facteurs quelconques, égaux compris. */
   function explore(n: number, k: number) {
     const f = factorize(n)
     const layout = createLayout(f)
-    const factors = factorsAt(f, k)
     const seen = new Set<string>()
     const queue = [identity(k)]
     while (queue.length) {
       const order = queue.pop()!
       if (seen.has(String(order))) continue
       seen.add(String(order))
-      for (let a = 0; a + 1 < order.length; a++) {
-        if (factors[order[a]] === factors[order[a + 1]]) continue
-        distinct(layout.orderFrame(k, swapped(order, a)), `n=${n} étape ${k} ordre ${order} a=${a}`)
-        queue.push(swapped(order, a))
-      }
+      distinct(layout.orderFrame(k, order), `n=${n} étape ${k} ordre ${order}`)
+      for (let a = 0; a < order.length; a++)
+        for (let b = a + 1; b < order.length; b++) queue.push(swapped(order, a, b))
     }
     return seen.size
   }
@@ -87,9 +84,11 @@ describe('ordre des facteurs', () => {
   })
 
   it('chaque ordre garde les points distincts, à chaque étape', () => {
+    // Toutes les permutations des facteurs sont atteintes : (nombre de facteurs)!
+    const fact = (m: number): number => (m <= 1 ? 1 : m * fact(m - 1))
     for (const n of [6, 12, 30, 60, 72, 210, 360]) {
       const f = factorize(n)
-      for (let k = 1; k <= f.splits.length; k++) expect(explore(n, k)).toBeGreaterThan(1)
+      for (let k = 1; k <= f.splits.length; k++) expect(explore(n, k)).toBe(fact(k + 1))
     }
   })
 
@@ -97,6 +96,7 @@ describe('ordre des facteurs', () => {
     // 2000 = 2 × 1000 à l'étape 1, et 1994 = 2 × 997 : 1000 ou 997 blocs en spirale.
     expect(explore(2000, 1)).toBe(2)
     expect(explore(1994, 1)).toBe(2)
+    expect(swapped([0, 1, 2, 3], 0, 3)).toEqual([3, 1, 2, 0])
     const fr = createLayout(factorize(1994)).orderFrame(1, [1, 0])
     expect(Math.max(fr.bounds.w, fr.bounds.h)).toBeLessThan(150)
   })
@@ -126,5 +126,11 @@ describe('textes', () => {
       'Mêmes facteurs, dans un autre ordre : les points ont changé de bloc en gardant leur couleur, le produit est inchangé.',
     ])
     expect(explanation(factorize(60), 3, [0, 1, 2, 3])).toHaveLength(2)
+  })
+  it('reconnaît un échange de facteurs égaux', () => {
+    // 60 = 2 × 2 × 3 × 5 : échanger les deux 2 ne change pas l'écriture.
+    expect(explanation(factorize(60), 3, [1, 0, 2, 3])[0]).toMatch(/^Deux facteurs égaux échangés/)
+    expect(equationParts(factorize(60), 2, [1, 0, 2]).compact).toBeNull()
+    expect(equationParts(factorize(60), 3, [3, 1, 2, 0]).factors).toEqual([5, 2, 3, 2])
   })
 })
