@@ -413,6 +413,7 @@ slider.addEventListener('change', () => goTo(Math.round(t)))
 // la place reste réservée et le dessin ne se redimensionne pas.
 function applyLegend() {
   for (const el of [ticks, explanationEl]) el.style.visibility = legend.checked ? '' : 'hidden'
+  document.body.classList.toggle('with-legend', legend.checked)
 }
 legend.addEventListener('change', applyLegend)
 applyLegend()

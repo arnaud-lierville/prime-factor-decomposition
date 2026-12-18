@@ -185,10 +185,12 @@ form .primary svg { stroke-width: 2.5; }
 .pulse { display: inline-block; animation: pulse 0.6s ease-out; }
 @keyframes pulse { 40% { transform: scale(1.18); } }
 .badge {
-  display: inline-block; vertical-align: middle; padding: 0.15em 0.6em; border: 1px solid var(--prime);
+  display: none; vertical-align: middle; padding: 0.02em 0.6em 0.12em; line-height: 1.2; border: 1px solid var(--prime);
   border-radius: 999px; background: rgb(98 217 143 / 0.15); color: var(--prime);
   font-size: 0.42em; font-weight: 600; letter-spacing: 0.02em; animation: badge-in 0.5s ease-out 0.2s backwards;
 }
+/* La pastille fait partie de la légende : visible seulement quand la case est cochée. */
+.with-legend .badge { display: inline-block; }
 @keyframes badge-in { from { opacity: 0; transform: translateY(0.3em); } }
 input.prime { color: var(--prime); border-color: var(--prime); animation: halo 0.9s ease-out; }
 input.prime:focus-visible { outline-color: var(--prime); }
