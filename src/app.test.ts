@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { factorize, factorsAt, withExponents } from './factorize'
 import { closestDistance, createLayout, digits, swapped, type Frame } from './layout'
+import { stageColors } from './renderer'
 import { equationParts, explanation } from './text'
 
 const all = Array.from({ length: 5000 }, (_, i) => i + 1)
@@ -143,5 +144,26 @@ describe('textes', () => {
     expect(explanation(factorize(60), 3, [1, 0, 2, 3])[0]).toMatch(/^Deux facteurs égaux échangés/)
     expect(equationParts(factorize(60), 2, [1, 0, 2]).compact).toBeNull()
     expect(equationParts(factorize(60), 3, [3, 1, 2, 0]).factors).toEqual([5, 2, 3, 2])
+  })
+})
+
+describe('couleurs', () => {
+  const distinct = (n: number, k: number) => new Set(stageColors(factorize(n))[k].map(String)).size
+
+  it('lit les trois premiers partages, pas au-delà', () => {
+    // 4096 = 2¹² : 2 teintes, puis clair/foncé, puis un décalage, puis plus rien.
+    expect([0, 1, 2, 3, 4, 11].map((k) => distinct(4096, k))).toEqual([1, 2, 4, 8, 8, 8])
+    // 60 = 2 × 2 × 3 × 5 : le dernier partage ne colore plus.
+    expect([1, 2, 3].map((k) => distinct(60, k))).toEqual([2, 4, 12])
+    expect(distinct(97, 0)).toBe(1)
+  })
+
+  it('garde une couleur par point qui suit son bloc', () => {
+    const f = factorize(360)
+    const colors = stageColors(f)
+    const sizes = [f.n, ...f.splits.map((s) => s.after)]
+    colors.forEach((c, k) => {
+      for (let i = 0; i < f.n; i++) expect(c[i]).toEqual(c[i - (i % sizes[k])])
+    })
   })
 })

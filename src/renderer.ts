@@ -1,5 +1,5 @@
 import type { Factorization } from './factorize'
-import type { Frame } from './layout'
+import { digits, type Frame } from './layout'
 
 export type RGB = [number, number, number]
 
@@ -9,35 +9,64 @@ export const GREEN: RGB = [98, 217, 143]
 const DOT = 0.37
 const MAX_SCALE = 64
 
-/** OKLCH → sRGB : luminosité perçue constante d'une teinte à l'autre. */
-function oklch(L: number, C: number, hue: number): RGB {
+/** OKLCH → sRGB linéaire, sans écrêtage : des valeurs hors de [0, 1] sortent de l'écran. */
+function linear(L: number, C: number, hue: number): RGB {
   const h = (hue * Math.PI) / 180
   const a = C * Math.cos(h), b = C * Math.sin(h)
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
   const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
   const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+  ]
+}
+
+const inGamut = (c: RGB) => c.every((x) => x >= 0 && x <= 1)
+
+/**
+ * OKLCH → sRGB : luminosité perçue constante d'une teinte à l'autre. Une couleur trop vive
+ * pour l'écran perd de la chroma plutôt que de changer de teinte (un bleu foncé écrêté vire au turquoise).
+ */
+function oklch(L: number, C: number, hue: number): RGB {
+  let c = linear(L, C, hue)
+  if (!inGamut(c)) {
+    let lo = 0, hi = C
+    for (let i = 0; i < 20; i++) {
+      const mid = (lo + hi) / 2
+      if (inGamut(linear(L, mid, hue))) lo = mid
+      else hi = mid
+    }
+    c = linear(L, lo, hue)
+  }
   const gamma = (x: number) => {
     const v = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055
     return Math.round(255 * Math.min(1, Math.max(0, v)))
   }
-  return [
-    gamma(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
-    gamma(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
-    gamma(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
-  ]
+  return c.map(gamma) as RGB
 }
 
-/** Couleur de chaque point à chaque étape : une teinte par bloc du premier partage, puis des nuances. */
+/** Rang d dans un partage en p, ramené de -0,5 (premier) à 0,5 (dernier). */
+const spread = (d: number, p: number) => (p === 1 ? 0 : d / (p - 1) - 0.5)
+
+/**
+ * Couleur de chaque point à chaque étape, lue sur les trois premiers partages :
+ * le premier donne la teinte, le deuxième clair ou foncé, le troisième un léger décalage de teinte.
+ * Les partages suivants ne changent plus la couleur : leurs nuances seraient invisibles.
+ */
 export function stageColors(f: Factorization): RGB[][] {
+  const primes = f.splits.map((s) => s.p)
   const sizes = [f.n, ...f.splits.map((s) => s.after)]
   return sizes.map((size, k) => {
     if (k === 0) return Array(f.n).fill(NEUTRAL)
-    const p = f.splits[0].p
-    const inner = f.n / size / p
-    const spread = Math.min(70, (360 / p) * 0.7)
-    const blocks = Array.from({ length: f.n / size }, (_, i) => {
-      const u = ((i % inner) + 0.5) / inner - 0.5
-      return oklch(0.77 + 0.1 * u, 0.14, 250 + (360 * Math.floor(i / inner)) / p + spread * u)
+    const radices = primes.slice(0, k)
+    const shift = Math.min(50, 180 / primes[0])
+    const blocks = Array.from({ length: f.n / size }, (_, b) => {
+      const [d0, d1 = 0, d2 = 0] = digits(b, radices)
+      const light = k > 1 ? spread(d1, primes[1]) : 0
+      const tilt = k > 2 ? spread(d2, primes[2]) : 0
+      return oklch(0.77 + 0.2 * light, 0.14, 250 + (360 * d0) / primes[0] + shift * tilt)
     })
     return Array.from({ length: f.n }, (_, i) => blocks[Math.floor(i / size)])
   })
